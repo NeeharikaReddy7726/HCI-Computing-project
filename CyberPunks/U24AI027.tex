@@ -1,0 +1,62 @@
+
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+
+\begin{document}
+
+\section{Individual Paper Review: GRAPE}
+\label{sec:individual-paper-review}
+
+\subsection{Paper Overview}
+
+The paper \emph{GRAPE: Optimize Data Mixture for Group Robust Multi-target Adaptive Pretraining} by Simin Fan, Maria Ios Glarou, and Martin Jaggi, published at NeurIPS 2025, investigates how pretraining data mixtures can be adapted to improve performance across multiple target tasks.
+
+GRAPE jointly adjusts two types of weights: domain weights, which control the contribution of different source domains, and task weights, which determine the emphasis given to different target tasks. Its key idea is to allocate more attention to tasks that show slower relative improvement during training. The method uses a rate-of-improvement (RoI) score, gradient-alignment information, and multiplicative weight updates to coordinate these adjustments.
+
+The authors evaluate GRAPE in language-model pretraining, including reasoning benchmarks and low-resource language-modelling tasks. Their results provide evidence that adaptive data-mixture optimization can improve performance in the settings studied, although its effectiveness in other domains requires separate evaluation.
+
+\subsection{Relevance to the Neuro-GRAPE Research Question}
+
+Our research investigates whether group-robust adaptive pretraining can improve the worst-group performance of a multimodal EEG/MEG model without sacrificing average performance.
+
+GRAPE is relevant because it provides a methodological motivation for adapting training emphasis according to learning progress rather than relying entirely on fixed data mixtures. Neuro-GRAPE considers four neural datasets: TUH EEG, CHB-MIT EEG, OMEGA MEG, and Cam-CAN MEG. Differences in recording modalities and data distributions may affect how effectively the model learns from each dataset.
+
+The paper informs three aspects of our project:
+
+\begin{enumerate}
+    \item \textbf{Adaptive training:} GRAPE motivates investigating whether training emphasis should change according to the learning progress of different groups or tasks.
+
+    \item \textbf{Baseline comparisons:} It motivates comparing adaptive weighting with fixed strategies, such as uniform, EEG-heavy, and MEG-heavy sampling.
+
+    \item \textbf{Group-wise evaluation:} It supports evaluating performance across individual groups, including worst-group performance, rather than relying only on an overall average.
+\end{enumerate}
+
+\subsection{What the Paper Does Not Answer}
+
+GRAPE does not establish that its method will work equally well for EEG and MEG signals. Its experiments focus on language models and text corpora, not neural time series with different sensor configurations, signal noise, and participant characteristics. The appropriate preprocessing, group definitions, and evaluation splits for Neuro-GRAPE must therefore be determined independently.
+
+Furthermore, the original GRAPE method jointly adapts task and domain weights using its RoI and gradient-alignment formulation. An implementation that adjusts weights only according to group losses is a GRAPE-inspired Group DRO variant, not an exact reproduction of GRAPE. The final methodology must accurately reflect the implementation used in our experiments.
+
+The paper also does not establish that a model trained on a limited set of EEG/MEG datasets automatically qualifies as a foundation model. That description requires an appropriate pretraining setup and evidence that the learned representations transfer across tasks or datasets.
+
+\subsection{How the Paper Informs Our Methodology}
+
+GRAPE serves as a methodological reference rather than proof that the Neuro-GRAPE hypothesis is correct. Our proposed approach must be evaluated against fixed-mixture baselines using comparable training settings and participant-disjoint test data.
+
+The central hypothesis is that adaptive weighting can improve a prespecified worst-group performance metric without an unacceptable reduction in overall performance. Both outcomes must be measured experimentally, and the results may or may not support the hypothesis.
+
+\subsection{Conclusion}
+
+GRAPE provides a useful foundation for investigating adaptive data-mixture selection and task-level prioritization. Its main relevance to Neuro-GRAPE is the principle of adjusting training emphasis in response to measured learning progress.
+
+However, its effectiveness on heterogeneous EEG and MEG datasets remains unverified. Neuro-GRAPE must independently evaluate its weighting strategy and representation-learning approach against fixed-mixture baselines before drawing conclusions about improvements in worst-group performance.
+
+\subsection{Reference}
+
+Fan, S., Glarou, M. I., and Jaggi, M. (2025).
+\emph{GRAPE: Optimize Data Mixture for Group Robust Multi-target Adaptive Pretraining}.
+Advances in Neural Information Processing Systems (NeurIPS 2025).
+
+\end{document}

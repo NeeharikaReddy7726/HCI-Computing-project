@@ -1,0 +1,54 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+
+\begin{document}
+
+\section{Individual Paper Study: DoGE}
+...
+
+\subsection{Paper Overview}
+
+The paper ``DoGE: Domain Reweighting with Generalization Estimation'' by Fan, Pagliardini, and Jaggi (2023) studies how the choice of training data affects the generalization performance of language models.
+
+When a model is trained on data from multiple sources, assigning fixed sampling probabilities to these sources may not produce the best results. A larger dataset is not necessarily the most useful one for improving the model's performance on other domains.
+
+To address this problem, the authors propose DoGE (Domain Reweighting with Generalization Estimation). The method uses a proxy model to estimate the contribution of different data domains to a chosen generalization objective. It uses gradient-based estimates to update domain sampling probabilities and then trains the final model using the learned data mixture.
+
+The paper considers both universal generalization across training domains and out-of-domain generalization on a target domain excluded from the training mixture. Its experiments report improvements in average perplexity over uniform sampling and DoReMi, although the results vary across evaluation metrics.
+
+\subsection{Relevance to the Neuro-GRAPE Research Question}
+
+Our research question investigates whether group-robust adaptive pretraining can improve the worst-group performance of a multimodal EEG/MEG foundation model without sacrificing average performance.
+
+DoGE is relevant to the data-reweighting component of Neuro-GRAPE. Its central idea is that the contribution of different data sources should be estimated rather than determined only by fixed sampling proportions. This provides a useful basis for studying whether adaptive weighting can help a model learn more effectively from heterogeneous training groups.
+
+In Neuro-GRAPE, the training data are divided into four groups: TUH EEG, CHB-MIT, OMEGA MEG, and Cam-CAN MEG. The proposed framework aims to adapt the sampling weights of these groups rather than rely only on fixed mixtures. DoGE therefore provides relevant background for the domain-level weighting component of the proposed method.
+
+However, DoGE and Neuro-GRAPE differ in their objectives and data. DoGE studies language-model pretraining using text domains, whereas Neuro-GRAPE concerns multimodal neural signals and group-robust learning. DoGE's generalization estimates do not directly establish that adaptive weighting will improve worst-group performance in an EEG/MEG foundation model.
+
+\subsection{What the Paper Answers}
+
+DoGE addresses how training-domain sampling probabilities can be adjusted using gradient-based estimates of their contribution to a specified generalization objective. It demonstrates that data-mixture optimization can improve language-model performance compared with conventional sampling strategies in the reported experiments.
+
+This supports the motivation for investigating adaptive data-mixture weighting in Neuro-GRAPE instead of relying only on uniform, EEG-heavy, or MEG-heavy fixed mixtures.
+
+\subsection{What the Paper Does Not Answer}
+
+DoGE does not investigate EEG or MEG signals, a shared neural-token representation, or the integration of heterogeneous brain-signal modalities. It also does not propose a method for combining domain-level reweighting with task-level prioritization within a group-robust multimodal foundation model.
+
+Furthermore, its results do not establish whether the worst-performing dataset group can be improved while maintaining average performance in Neuro-GRAPE. This requires experiments on the proposed neural datasets, with comparisons against fixed-mixture baselines and evaluation of both average and worst-group performance.
+
+\subsection{Conclusion}
+
+DoGE provides a useful foundation for understanding adaptive data-mixture optimization. Its contribution to Neuro-GRAPE is methodological inspiration for estimating the usefulness of different training groups. The proposed research extends beyond this paper by investigating group-robust adaptive pretraining for multimodal EEG/MEG data and evaluating whether it improves worst-group performance without reducing average performance.
+
+\subsection{Reference}
+
+Fan, S., Pagliardini, M., and Jaggi, M. (2023).
+DoGE: Domain Reweighting with Generalization Estimation.
+2nd Workshop on Agent Learning in Open-Endedness (ALOE),
+NeurIPS 2023.
+
+\end{document}

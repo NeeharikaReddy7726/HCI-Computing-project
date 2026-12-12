@@ -1,0 +1,94 @@
+
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{natbib}
+
+\begin{document}
+
+\section{Methodology}
+\label{sec:methodology}
+
+\subsection{Research Question and Hypothesis}
+
+Neuro-GRAPE investigates the following research question:
+
+\begin{quote}
+Can an adaptive, group-aware training strategy improve worst-group performance across heterogeneous EEG and MEG data compared with uniform sampling and a prespecified fixed data mixture, without substantially reducing overall performance?
+\end{quote}
+
+The hypothesis is that adaptive weighting may improve performance on under-served groups by adjusting training emphasis according to measured learning difficulty. This is a hypothesis to be tested experimentally, not an established result of the GRAPE paper.
+
+\subsection{Dataset and Prediction Target}
+
+The study uses OpenNeuro dataset \texttt{ds008861}, version 1.0.1, which contains neural recordings associated with attended and ignored listening conditions, alongside structural MRI data \citep{openneuro_ds008861}. The present study focuses on the neural recordings and does not use structural MRI as a model input.
+
+The dataset includes four stimulus categories: periodic vowels (\texttt{pv}), non-periodic vowels (\texttt{nv}), periodic non-vowels (\texttt{pn}), and non-periodic non-vowels (\texttt{nn}) \citep{openneuro_ds008861}. If these categories are used as the prediction target, their mapping to classification labels must be documented consistently.
+
+The final analysed cohort will be determined after checking modality availability, recording quality, valid epochs, and exclusion criteria. Stimulus labels, listening conditions, recording modalities, and participant identities will be treated as distinct variables.
+
+\subsection{Preprocessing}
+
+Raw recordings and event metadata will be processed using MNE-Python \citep{gramfort2013mne}. The dataset documentation describes stimulus-locked epochs spanning from $-200$ ms to $800$ ms relative to stimulus onset. The actual preprocessing configuration will document the epoch window, filtering, resampling, baseline correction, channel selection, and artifact-rejection criteria.
+
+The current pipeline extracts EEG and MEG recordings into cached arrays. Previous pipeline logs indicate the use of selected MEG gradiometers and EEG channels, with 200 time samples per epoch. These details, including the number of channels in each recording, must be verified against the saved data before the final experiment.
+
+Artifact handling will follow documented and consistent quality-control rules. Peak-to-peak amplitude may be used to identify unusually large signal fluctuations, provided the threshold and rejection procedure are specified before final evaluation. The pipeline will record rejected epochs, flagged channels, and participant exclusions with their reasons.
+
+Missing modalities will be recorded explicitly. Synthetic signals will not be introduced to represent unavailable recordings.
+
+\subsection{Data Groups and Leakage Prevention}
+
+The prediction target will be the stimulus category. Recording modality (EEG or MEG) and listening condition (attended or ignored) will be treated as group attributes for robustness analysis, rather than substituted for the target label. Modality-by-condition groups will be evaluated where sufficient valid data are available.
+
+All recordings from a participant must belong to only one of the training, validation, or test partitions. This participant-level separation reduces the risk of data leakage caused by correlated epochs from the same individual.
+
+Model selection, early stopping, hyperparameter tuning, and adaptive-weight updates will use training and validation data only, according to the specified protocol. Test data will remain untouched until final evaluation. Any learned preprocessing parameters will also be estimated without using the held-out test set.
+
+\subsection{Training Strategies}
+
+Three training strategies will be compared:
+
+\begin{enumerate}
+    \item \textbf{Uniform sampling:} Source groups or subsets are sampled according to a uniform distribution, as defined in the experimental configuration.
+
+    \item \textbf{Fixed mixture:} Prespecified sampling weights remain unchanged throughout training. The weights will be defined before final evaluation. If the fixed mixture is uniform, it is equivalent to the uniform baseline and must not be reported as a separate strategy.
+
+    \item \textbf{Adaptive group-aware training:} Sampling weights are updated during training using information permitted by the selected algorithm. If the implementation updates weights using group losses and Group DRO, it will be described as a GRAPE-inspired Group-DRO variant. The method will be called GRAPE only if the original joint task and domain reweighting procedure is implemented faithfully.
+\end{enumerate}
+
+The strategies will use comparable model architectures, participant splits, training budgets, and evaluation procedures. Optimizer settings and random seeds will be documented. The implementation will save its configuration, software versions, code revision, checkpoints, and adaptive-weight history to support reproducibility.
+
+\subsection{Evaluation Metrics}
+
+The primary evaluation metric will be selected before examining test results. For the four-class classification task, balanced accuracy and macro-F1 are suitable candidates.
+
+Performance will be reported both overall and separately for each predefined evaluation group. Worst-group performance will be calculated as the minimum value of the selected metric across eligible groups:
+
+\[
+M_{\mathrm{worst}} = \min_{g \in G} M_g
+\]
+
+where $G$ is the set of eligible groups and $M_g$ is the evaluation metric for group $g$.
+
+Group sample counts will accompany reported scores because very small groups can produce unstable estimates. Confusion matrices and per-class metrics will also be used to examine classification errors.
+
+Where feasible, experiments will be repeated across multiple random seeds, with mean and standard deviation reported. All strategies will be evaluated on the same held-out participants. Numerical results will only be reported after they have been generated from saved experiment outputs.
+
+\subsection{Experimental Analysis and Decision Criteria}
+
+The adaptive strategy will be considered supportive of the hypothesis if it improves the prespecified worst-group metric over the baselines without an unacceptable reduction in overall performance on held-out participants.
+
+The comparison will examine both the magnitude and consistency of any improvement. Gains limited to a single group, random seed, or validation set will not be treated as conclusive evidence of generalisation. Negative or mixed results will also be reported.
+
+The current pilot focuses on verifying that recordings are loaded correctly, epochs and labels are generated consistently, all training strategies run successfully, and evaluation metrics are saved correctly. The pilot establishes pipeline feasibility, not proof of generalisation or successful foundation-model pretraining.
+
+\subsection{Scope and Limitations}
+
+The selected dataset represents a specific auditory-processing paradigm and has a limited participant cohort. Therefore, findings may not generalise to other neural datasets, sensor configurations, cognitive tasks, or clinical populations.
+
+The study can evaluate whether adaptive group-aware training improves performance within the selected dataset, but broader claims require external validation. Furthermore, GRAPE was developed and evaluated in language-model pretraining. Its suitability for EEG and MEG data is a separate empirical question that this project aims to investigate.
+
+\end{document}
+```

@@ -1,0 +1,69 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{hyperref}
+
+\setlist[itemize]{leftmargin=1.5em, itemsep=4pt, topsep=4pt}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{12pt}{6pt}
+\setlength{\parskip}{6pt}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+\begin{center}
+    {\LARGE\bfseries Individual Paper Report}\\[8pt]
+    {\large\bfseries Neuro-GRAPE: Group-Robust Adaptive Pretraining for Heterogeneous Neural Modalities}
+\end{center}
+
+\vspace{4pt}
+\noindent\textbf{Name:} Jidnyasa Bhosale \hfill
+\textbf{Enrollment No.:} u23ai073
+
+\section{Paper Reviewed}
+\emph{Improving Multimodal Learning via Imbalanced Learning}, Shicai Wei, Chunbo Luo and Yang Luo, IEEE/CVF International Conference on Computer Vision (ICCV), 2025.
+
+\section{Project Research Question}
+Can group-robust adaptive pretraining improve the worst-group performance of a multimodal EEG/MEG foundation model without sacrificing average performance?
+
+\section{Summary of the Paper}
+Multimodal models are often under-optimised and can perform worse than their best unimodal branch. Earlier work blames ``modality imbalance'' and rebalances gradients so that every modality contributes equally. Wei et al.\ argue that balanced learning is not optimal. Using a bias--variance analysis, they show that the optimal dependence on each modality should be inversely proportional to its prediction variance; balanced learning is optimal only when all modality variances are equal.
+
+They propose Asymmetric Representation Learning (ARL) with three parts: (i)~\emph{modality analysis}, which estimates each modality's variance from the self-information entropy of auxiliary unimodal logits; (ii)~\emph{asymmetric learning}, which computes modulation coefficients with a temperature-scaled softmax and rescales each encoder's gradient, keeping a residual term so gradients never vanish; and (iii)~\emph{unimodal bias regularisation}, which adds each modality's cross-entropy loss to the multimodal loss. ARL adds no extra parameters and is independent of the fusion method.
+
+ARL outperforms balancing methods (OGM-GE, AGM, PMR) and unimodal-assistance methods (G-Blending, MLA, MMPareto, D\&R) on CREMA-D, Kinetics-Sounds, AVE, MOSI (three modalities) and UCF101. It also works with MMTM, mmFormer and a Swin-Base backbone.
+
+\section{Parts of the Research Question the Paper Answers}
+\begin{itemize}
+    \item \textbf{Multimodal learning with heterogeneous inputs.} The paper studies how modalities with different statistical properties should contribute to a jointly trained model, which relates to the heterogeneity of EEG and MEG in Neuro-GRAPE.
+    \item \textbf{Adaptive, non-uniform weighting beats uniform weighting.} ARL gives theory and evidence that the optimal contribution of each component is unequal and depends on uncertainty. This supports our hypothesis that adaptive weights should outperform fixed mixtures (Uniform, EEG-heavy, MEG-heavy).
+    \item \textbf{Dynamic feedback during training.} ARL measures a quantity from the current model (prediction entropy) and feeds it back to modulate optimisation at each iteration, similar to our adaptive feedback loop using proxy-model losses and task progress.
+    \item \textbf{Helping the weaker part without hurting the stronger one.} ARL improves AVE accuracy where balancing methods degrade the dominant audio modality, which is relevant to our goal of improving worst-group performance without sacrificing average performance.
+    \item \textbf{Generality of the weighting scheme.} ARL works with more than two modalities, a larger dataset (UCF101), and both CNN and transformer backbones.
+\end{itemize}
+
+\section{Parts of the Research Question the Paper Does Not Answer}
+\begin{itemize}
+    \item \textbf{Neural signals.} All experiments use audio, video, optical flow and text. EEG, MEG, sensor geometry and neural tokenisation (BrainOmni-style encoders and RVQ) are not considered.
+    \item \textbf{Pretraining and foundation models.} ARL is applied to supervised classification with ResNet18 (Swin-Base is used only with pretrained initialisation). It does not study self-supervised masked-token pretraining or foundation-model scaling.
+    \item \textbf{Data-group (domain) reweighting.} ARL reweights modalities by scaling encoder gradients. It does not reweight data sources or sampling probabilities, so it does not replace DoReMi-style mixture optimisation over TUH, CHB-MIT, OMEGA and Cam-CAN.
+    \item \textbf{Worst-group robustness.} Results are reported only as accuracy and macro-F1. No worst-group metric, GroupDRO or minimax objective is used, so the central claim of our question is not tested.
+    \item \textbf{Task-level prioritisation.} There are no multiple target tasks and no rate-of-improvement or gradient-alignment signal as in GRAPE.
+    \item \textbf{Unseen or shifted groups.} Evaluation uses standard in-distribution splits; cross-dataset generalisation is not studied.
+    \item \textbf{Uncertainty estimation.} The authors note that single-inference entropy is an imperfect variance estimate. The paper uses no reference or proxy models, which are central to our design.
+\end{itemize}
+
+\section{Takeaway for Our Project}
+ARL supports the principle that adaptive, unequal weighting guided by uncertainty can outperform balanced or fixed schemes, but it operates at the modality level in supervised audio-visual tasks. Neuro-GRAPE extends this idea to domain-level and task-level weighting during pretraining of an EEG/MEG foundation model, evaluated explicitly with worst-group metrics. These are the gaps the paper leaves open.
+
+\begin{thebibliography}{9}
+\bibitem{wei2025arl} S.~Wei, C.~Luo, and Y.~Luo, ``Improving Multimodal Learning via Imbalanced Learning,'' in \emph{Proc.\ IEEE/CVF Int.\ Conf.\ Computer Vision (ICCV)}, 2025.
+\end{thebibliography}
+
+\end{document}

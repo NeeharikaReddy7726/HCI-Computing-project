@@ -1,0 +1,68 @@
+
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+
+\begin{document}
+
+\section{Individual Paper Study: DoReMi}
+
+\subsection{Paper Overview}
+
+The paper ``DoReMi: Optimizing Data Mixtures Speeds Up Language Model Pretraining'' by Xie et al. (2023) investigates how the proportions of different data domains used during pretraining affect language model performance.
+
+Training datasets often contain multiple domains, such as books, web pages, and encyclopedic text. Using fixed sampling proportions may not produce the best results because different domains contribute differently to model learning and generalization.
+
+To address this, the authors propose DoReMi, which stands for Domain Reweighting with Minimax Optimization. The method trains a smaller proxy model using Group Distributionally Robust Optimization (Group DRO) to estimate domain weights. These weights are then used to construct a reweighted data mixture for training a larger model. The authors report improvements over conventional data-mixture baselines.
+
+\subsection{Relevance to the Neuro-GRAPE Research Question}
+
+Our research investigates whether group-robust adaptive pretraining can improve the worst-group performance of a multimodal EEG/MEG foundation model without sacrificing average performance.
+
+Neuro-GRAPE considers four datasets: TUH EEG, CHB-MIT EEG, OMEGA MEG, and Cam-CAN MEG. These datasets may differ in size, signal characteristics, and data distributions. Consequently, using fixed sampling proportions could result in some datasets receiving insufficient training emphasis.
+
+DoReMi is relevant because it provides a methodological basis for adapting domain weights rather than relying entirely on fixed data mixtures. Its approach motivates investigating whether the sampling probabilities of our four datasets can be adjusted according to their learning needs.
+
+However, DoReMi was developed for language-model pretraining on text data. Its effectiveness on heterogeneous EEG/MEG datasets cannot be assumed and must be evaluated experimentally.
+
+\subsection{What the Paper Contributes to Our Project}
+
+DoReMi contributes the domain-level reweighting concept that motivates one component of Neuro-GRAPE.
+
+First, it demonstrates that data-mixture proportions can be optimized rather than selected only through fixed heuristics. This motivates exploring adaptive sampling instead of relying exclusively on uniform, EEG-heavy, or MEG-heavy baselines.
+
+Second, its use of Group DRO provides a way to estimate domain weights based on the relative learning difficulty of different domains. This could help guide training toward datasets that require greater attention.
+
+Third, DoReMi separates the estimation of domain weights from the training of a larger model, offering a useful reference for designing our proposed approach.
+
+Within Neuro-GRAPE, this idea complements BrainOmni, which motivates a shared representation for EEG and MEG signals, and GRAPE, which motivates task-level prioritization. These papers inform different components of our proposed framework.
+
+\subsection{What the Paper Answers}
+
+DoReMi addresses how training-data proportions can be optimized to improve language-model pretraining. Its experiments demonstrate that domain weights estimated using a proxy model and Group DRO can outperform conventional data-mixture strategies.
+
+This supports the motivation for investigating adaptive domain weighting in Neuro-GRAPE. Rather than assuming that a fixed sampling distribution is optimal, our research will examine whether adjusting the contribution of individual datasets improves learning across heterogeneous neural data.
+
+\subsection{What the Paper Does Not Answer}
+
+Although DoReMi addresses domain-level reweighting, it does not directly investigate multimodal EEG/MEG foundation models or shared neural-token representations.
+
+It also does not establish whether adaptive weighting can improve worst-group performance while maintaining average performance across our four selected datasets. Results from language-model training cannot directly demonstrate the effectiveness of Neuro-GRAPE.
+
+Furthermore, DoReMi does not combine domain-level reweighting with the shared neural representations and task-level prioritization proposed in our framework.
+
+These gaps motivate evaluating Neuro-GRAPE against fixed-mixture baselines and measuring both average performance and worst-group performance across the selected datasets.
+
+\subsection{Conclusion}
+
+DoReMi provides a methodological foundation for optimizing training-data mixtures through domain-level reweighting. Its main contribution to Neuro-GRAPE is the idea of estimating domain weights using a proxy model and Group DRO rather than relying entirely on fixed sampling proportions.
+
+Our research proposes to investigate whether this approach can be adapted to heterogeneous EEG and MEG datasets and combined with task-level prioritization. Whether this combination improves worst-group performance without sacrificing average performance remains to be established through experiments.
+
+\subsection{Reference}
+
+Xie, S. M., Pham, H., Dong, X., Du, N., Liu, H., Lu, Y., Liang, P., Le, Q. V., Ma, T., and Yu, A. W. (2023). DoReMi: Optimizing Data Mixtures Speeds Up Language Model Pretraining. Advances in Neural Information Processing Systems (NeurIPS 2023).
+
+\end{document}
+```

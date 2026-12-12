@@ -1,0 +1,588 @@
+\documentclass[12pt,conference]{IEEEtran}
+\usepackage[colorlinks,urlcolor=blue,linkcolor=blue,citecolor=blue]{hyperref}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{cite}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\setcounter{page}{1}
+
+\begin{document}
+
+\title{Neuro-GRAPE: Group-Robust Adaptive Pretraining for Heterogeneous EEG and MEG Representations}
+
+\author{
+Drisha Chauhan, Nihali Khaire, Neeharika Tera,\\
+Meghna Pawle, Jidnyasa Bhosale\\[4pt]
+Dr. Sudhakar Mishra\\
+\small Department of Artificial Intelligence\\
+}
+
+\markboth{Project Report}{Neuro-GRAPE: Group-Robust Adaptive Pretraining for Heterogeneous EEG and MEG Representations}
+
+\maketitle
+
+\begin{abstract}
+Electroencephalography (EEG) and magnetoencephalography (MEG) recordings are heterogeneous across acquisition systems, sensor layouts, participants, and experimental tasks. Training a shared neural-signal representation model on such data can therefore produce uneven performance across data groups. This report presents Neuro-GRAPE, a research prototype that combines a shared neural-token representation pipeline with adaptive domain- and task-level weighting. The representation pipeline, adapted from the BrainOmni design at much smaller scale, uses sensor metadata, a temporal convolutional encoder, cross-attention with latent source queries, residual vector quantisation, and a spatial-temporal Criss-Cross Transformer trained through masked-token prediction. The optimisation framework investigates fixed-mixture training, DoReMi-style excess-loss reweighting, and GRAPE-style multi-target task prioritisation using gradient alignment. Their combination is intended to improve worst-group robustness without substantially degrading average downstream performance. An earlier pilot used PhysioNet EEG Motor Movement/Imagery recordings from two participants and an MNE somatosensory MEG recording from one participant; its nine configurations and three-seed results are retained as historical pilot evidence. A later open-data notebook specifies a six-group EEG/MEG pipeline with subject-level splitting. Separate screenshots show a five-seed run of seven methods, with aggregate downstream balanced accuracy between 0.557 and 0.565 and worst-group balanced accuracy between 0.477 and 0.502. Neuro-GRAPE does not lead on either aggregate metric in that run. The notebook itself has no saved outputs, and the exact group manifest must be verified against the run files. The evidence remains preliminary because of heterogeneous task labels, small seed counts, dataset-identifiability, near-chance cross-dataset transfer, and unresolved reproducibility limitations.
+\end{abstract}
+
+\noindent\textbf{Impact Statement:}
+Neuro-GRAPE investigates whether adaptive sampling and task prioritisation can make neural-signal representation learning more robust across heterogeneous EEG and MEG groups. The work is relevant to research settings where acquisition systems and task distributions differ substantially. Its current contribution is methodological: it combines domain-level excess-loss reweighting with task-level gradient-alignment mechanisms in a common experimental pipeline. The available pilot results motivate further study, but do not establish clinical utility or population-level generalisation. Larger participant-disjoint and cross-dataset evaluations are required before the approach can support reliable deployment.
+
+\begin{IEEEkeywords}
+Adaptive data weighting, brain-signal representation learning, electroencephalography, group robustness, masked-token modelling, magnetoencephalography, self-supervised learning.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Electroencephalography (EEG) and magnetoencephalography (MEG) provide non-invasive measurements of neural activity. Both modalities are used in studies of motor activity, sensory processing, sleep, neurological conditions, and brain function. Their recordings, however, are not drawn from a single homogeneous distribution. Differences arise from sensor geometry, acquisition hardware, sampling rates, participant characteristics, experimental paradigms, noise, and annotation conventions.
+
+A representation model trained on a mixture of such recordings may perform well on average while failing on one or more constituent groups. This is a group-robustness problem: aggregate metrics can conceal substantial variation between datasets or acquisition domains. Fixed sampling proportions do not necessarily allocate sufficient training emphasis to difficult groups. Conversely, simply increasing the weight of a high-loss group may not help when its difficulty is caused by poor representation quality, incompatible labels, or irreducible acquisition differences.
+
+Neuro-GRAPE explores adaptive weighting at two levels. At the domain level, a DoReMi/GroupDRO-inspired mechanism uses proxy-versus-reference excess loss to adjust source-group sampling probabilities. At the task level, a GRAPE-inspired mechanism uses task improvement and gradient alignment to prioritise downstream tasks and domains. The intended combination is to direct training toward difficult domains while retaining information about which source groups support the target tasks.
+
+The project also investigates a shared neural-token representation pipeline, following the tokenisation strategy of BrainOmni~\cite{brainomni}. Sensor positions, orientations, and sensor types are encoded alongside the signal. A temporal encoder and latent-query cross-attention map heterogeneous sensor inputs into a common latent representation. Residual vector quantisation (RVQ) converts this representation into discrete tokens, which are modelled by a spatial-temporal Transformer using masked-token prediction.
+
+The design builds on three studies reviewed by the project team. BrainOmni~\cite{brainomni} is a foundation model for joint EEG and MEG. It tokenises spatiotemporal activity with a sensor-aware BrainTokenizer and is pretrained by masked-token prediction on 1,997 hours of EEG and 656 hours of MEG from public sources. Its authors report that joint EEG--MEG pretraining outperformed single-modality pretraining on the downstream tasks they tested, and that removing the sensor embedding hurt most on MEG and combined EEG--MEG data. DoReMi~\cite{doremi} chooses pretraining domain weights by training a small Group DRO proxy model against a reference model, without reference to downstream tasks. Its authors report that weights found with a 280M-parameter proxy improved the training of an 8B-parameter language model. GRAPE~\cite{grape} extends domain reweighting to several target tasks at once. It interleaves task-weight updates, which favour the slowest-improving tasks, with domain-weight updates driven by gradient alignment. All three were developed and evaluated at a far larger scale than the pilot reported here, on text corpora or on large public EEG/MEG archives. They therefore provide the design rationale for Neuro-GRAPE, not a benchmark against which this prototype can be compared.
+
+The contribution of this report is accordingly not a new tokeniser or a new reweighting algorithm in isolation. It is an examination of whether DoReMi's domain-level mechanism and GRAPE's task-level mechanism can be coupled inside a BrainOmni-style EEG/MEG pipeline, together with an account of what the available evidence does and does not show.
+
+\subsection{Research question and objectives}
+The central research question is:
+
+\emph{Can adaptive domain- and task-level weighting reduce worst-group performance degradation when learning shared representations from heterogeneous EEG and MEG recordings, while maintaining average downstream performance?}
+
+The project has the following objectives:
+\begin{enumerate}
+\item Construct a common preprocessing and representation pipeline for EEG and MEG recordings with different sensor layouts.
+\item Learn discrete neural tokens and contextual representations through self-supervised masked-token prediction.
+\item Compare fixed-mixture training with DoReMi, GRAPE, and combined Neuro-GRAPE weighting strategies.
+\item Evaluate average and worst-group performance, together with task-wise and group-wise diagnostics.
+\item Identify whether poor group performance is primarily associated with representation quality or with the mixture-weighting strategy.
+\end{enumerate}
+
+\subsection{Scope of the report}
+The supplied project materials describe two related but distinct stages. The earlier pilot reports completed experiments on three participants across EEG and MEG recordings, with a later five-group experiment configuration described in its reports. The supplied v4 notebook specifies a newer open-data pipeline with six intended groups and participant-level splits. It does not contain executed output cells or final results. This report therefore treats the earlier pilot results as reported pilot evidence and the v4 notebook as a specified experimental pipeline, not as a completed expansion.
+
+% Literature coverage: BrainOmni, DoReMi and GRAPE were each read by different team members.
+% Add the reader of each paper here if per-paper attribution is wanted in the report.
+\section{Related Work and Conceptual Basis}
+Three papers form the conceptual basis of the project: BrainOmni~\cite{brainomni} for the representation pipeline, DoReMi~\cite{doremi} for domain-level reweighting, and GRAPE~\cite{grape} for multi-target task weighting. Each is summarised below, with attention to the aspects that Neuro-GRAPE adopts, changes, or does not address.
+
+\subsection{Brain foundation models for EEG and MEG}
+Self-supervised pretraining on large EEG corpora has produced several foundation models. As summarised in~\cite{brainomni}, BENDR~\cite{bendr} uses a contrastive objective, BIOT~\cite{biot} tokenises biosignals so that data with mismatched channels can be combined, LaBraM~\cite{labram} combines vector-quantised neural tokenisation with masked prediction, and CBraMod~\cite{cbramod} introduces the Criss-Cross Transformer, which separates spatial and temporal attention. Foundation models for MEG, and for joint EEG and MEG, were largely unexplored before BrainOmni~\cite{brainomni}.
+
+BrainOmni is trained in two stages. In Stage 1, BrainTokenizer encodes each recording together with sensor metadata. A SEANet temporal encoder~\cite{seanet} produces temporal features. A Sensor Encoder embeds each sensor's three-dimensional position and orientation $L\in\mathbb{R}^{C\times 6}$ and its type (EEG, gradiometer, or magnetometer). A cross-attention block with learnable queries then compresses the channel axis into a fixed number of latent source variables (16 in BrainOmni), and a four-layer RVQ~\cite{soundstream} produces discrete tokens. The tokenizer is trained as an autoencoder with 25\% of channels randomly dropped. Its loss combines time-domain, amplitude/phase, Pearson-correlation, and RVQ commitment terms. The authors present this design as a learned analogue of the backward and forward solutions of minimum-norm source estimation~\cite{hamalainen}. In Stage 2, a Criss-Cross Transformer is trained by masked-token prediction: 50\% of the token grid is masked, 80\% of the masked positions receive a mask token, and 20\% receive random tokens.
+
+BrainOmni is pretrained on 1,997 hours of EEG and 656 hours of MEG. It is evaluated on eleven downstream datasets with cross-subject five-fold cross-validation and balanced accuracy, and it reports the best result on all datasets except PhysioNet-MI. Its ablations indicate that the sensor embedding matters most for MEG and combined EEG--MEG tasks. They also show that the frequency-domain and correlation losses are needed to prevent the decoder from collapsing to near-constant output, and that joint EEG--MEG pretraining improves on EEG-only and MEG-only pretraining. The authors note two limitations: the amount of public MEG pretraining data is small, and standardised MEG and EEG--MEG downstream benchmarks are scarce. The description in~\cite{brainomni} does not include any group-dependent sampling or weighting of the pooled pretraining corpus. That gap is the one Neuro-GRAPE addresses.
+
+\subsection{Domain reweighting: GroupDRO and DoReMi}
+Group distributionally robust optimisation (GroupDRO)~\cite{groupdro} trains against the worst-performing group instead of the average, and DRO-LM~\cite{oren} applies the idea to language modelling with a baselined loss. DoReMi~\cite{doremi} adapts this framework to select mixture proportions. It first trains a reference model on initial domain weights. It then trains a proxy model with the Group DRO optimiser to minimise the worst-case \emph{excess loss}, defined as proxy loss minus reference loss and clipped at zero per token. Domain weights are updated by exponentiated-gradient ascent, smoothed towards the uniform distribution ($c=10^{-3}$), and averaged over the training trajectory. The averaged weights are then used to resample the data for a larger model. With a 280M proxy, DoReMi improved the average one-shot accuracy of an 8B model by 6.5 points on The Pile and reached the baseline accuracy 2.6$\times$ faster~\cite{doremi}.
+
+Several points in~\cite{doremi} bear directly on this project. Using only the proxy loss (``hardest'' domains) or only the reference loss (``easiest'' domains) did not reproduce the gains, which is why the excess-loss formulation is used. The learned weights depend on the proxy size: a 280M proxy placed most weight on Pile-CC, whereas a 1B proxy placed most weight on OpenWebText2, which the authors interpret as multiple local minima in weight space. The weights also change quickly early in a run, so they depend on the compute budget. Domains were defined by data provenance, which the authors acknowledge gives only coarse control. They also observe larger gains on The Pile (22 domains) than on the GLaM dataset (8 domains).
+
+\subsection{Multi-target reweighting: GRAPE}
+DoReMi optimises domain weights without reference to specific downstream tasks. Task-adaptive methods optimise for one target, and average-based methods can be dominated by large or conflicting task gradients. GRAPE~\cite{grape} addresses the multi-source, multi-target setting by maintaining two sets of weights: domain weights $\alpha$ and task weights $z$. Its guiding principle is that tasks improving slowly deserve more attention. Progress is measured by the rate of improvement (RoI), $r_n(t)=\bigl(\ell_n(\theta_t)-\ell_n(\theta_{t+1})\bigr)/\ell_n(\theta_t)$, which normalises one-step improvement by the current loss. The weights solve a regularised minimax problem. The inner minimisation over $z$ concentrates on the least-improved tasks, and the outer maximisation over $\alpha$ selects domains whose gradients align with those tasks. Negative-entropy Bregman regularisation yields multiplicative, mirror-descent-style updates, which are applied periodically (every 100 steps in the reported language-model experiments, at roughly 15\% computational overhead).
+
+On ClimbLab-trained 125M models, GRAPE reached an average 5-shot accuracy of 44.16\% on six reasoning benchmarks, against 40.89\% for uniform sampling and 42.45\% for DoGE~\cite{doge}, which uses uniform task weights. At 0.7B parameters it matched the uniform baseline with about 40\% fewer tokens~\cite{grape}. It also improved log-perplexity across eight low-resource target languages. The authors state that the convergence results (Theorems 2.1 and 2.2) assume smoothness and strong convexity and are weaker in non-convex pretraining. They also note that performance depends on the regularisation coefficients and update frequencies, which were not exhaustively tuned. In addition, the benefit of reweighting depends on data quality and domain granularity, and the behaviour of the learned curriculum changes with model scale.
+
+\subsection{How the sources are combined in Neuro-GRAPE}
+Table~\ref{tab:sources} summarises the components that Neuro-GRAPE takes from each paper and where the project departs from it. Where the departures are implementation choices, their effect has not been isolated empirically.
+
+\begin{table*}[!t]
+\caption{Components adopted from the reviewed papers and departures in Neuro-GRAPE, as described in the project materials.}
+\label{tab:sources}
+\centering
+\small
+\begin{tabular}{p{2.5cm}p{1.9cm}p{5.2cm}p{6.6cm}}
+\toprule
+Component & Source & Used in Neuro-GRAPE & Departure from the source\\
+\midrule
+Sensor-aware tokenisation & BrainOmni~\cite{brainomni} & Position, orientation, and type encoding; SEANet encoder; latent-query cross-attention; four-codebook RVQ & $C'=8$ latent queries (16 in BrainOmni); 240,705 reported trainable parameters (8.4M and 33M for BrainOmni tiny and base); 128~Hz, 2~s windows; no pretraining at BrainOmni's scale\\
+Masked-token pretraining & BrainOmni~\cite{brainomni}, CBraMod~\cite{cbramod} & Criss-Cross Transformer; 50\% masking with the 80/20 mask/random rule & Much smaller backbone; EEG/MEG pretraining data of minutes to hours instead of 2{,}653 hours\\
+Domain excess-loss weighting & DoReMi~\cite{doremi} & Per-group clipped excess loss; exponentiated update; smoothing towards uniform & Smoothing $c=0.05$ reported (versus $10^{-3}$); groups are a handful of datasets or recordings; whether trajectory-averaged weights are returned must be confirmed\\
+Task prioritisation & GRAPE~\cite{grape} & RoI-based task weights; task/domain gradient alignment; periodic updates & RoI written relative to the initial loss, whereas GRAPE uses one-step improvement; cosine-normalised alignment variant; update cadence $T_{\mathrm{task}}=5$, $T_{\mathrm{dom}}=10$ (versus 100 steps); heuristic EEG/MEG task labels instead of benchmark validation sets\\
+Joint domain/task objective & This project & Combined objective~\eqref{eq:ng-objective} & Not taken from any of the three papers; no convergence guarantee\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+These ideas are combined here as a research adaptation. Neuro-GRAPE should not be interpreted as a direct reproduction of any single referenced method. In particular, the use of cosine-normalised gradient alignment, update-frequency scheduling, and a joint domain/task objective are implementation choices whose behaviour must be established empirically.
+
+\section{Datasets}
+\subsection{Datasets used in the earlier pilot}
+The earlier pilot materials report the use of the following recordings.
+
+\subsubsection{PhysioNet EEG Motor Movement/Imagery}
+The EEG pilot used two participants from the PhysioNet EEG Motor Movement/Imagery dataset (EEGBCI). The recordings contain 64 scalp EEG channels and were resampled to 128 Hz by the reported pipeline. The four runs identified in the project overview are S001R03, S001R04, S002R03, and S002R04; the last was reportedly downloaded but omitted from the original four-group experiment. The reported groups were EEG\_S01\_Exec, EEG\_S01\_Imag, and EEG\_S02\_Exec. Event codes were T0 (rest), T1 (left fist movement or imagery), and T2 (right fist movement or imagery), depending on the run.
+
+The reported electrode coordinates were taken from a standard MNE 10--05 template montage. They were not individually digitised subject coordinates.
+
+\subsubsection{MNE somatosensory MEG}
+The MEG pilot used the MNE somatosensory dataset for participant sub-01, stored as \texttt{sub-01\_task-somato\_meg.fif}. The acquisition system was Neuromag VectorView. Of 316 recorded channels, 306 neural channels were selected: 204 planar gradiometers and 102 magnetometers. Nine stimulus channels and one EOG channel were excluded from model inputs. The original sampling rate was approximately 300.31 Hz, and the pipeline resampled the signal to 128 Hz. The continuous recording duration was approximately 897.08 seconds. Sensor positions and orientations were described as digitised Polhemus/helmet metadata.
+
+\subsection{Earlier pilot window counts}
+The initial four-group report gave the following two-second window counts.
+
+\begin{table}[!t]
+\caption{Window counts reported for the earlier four-group pilot.}
+\label{tab:pilot-counts}
+\centering
+\begin{tabular}{lrrrr}
+\toprule
+Group & Train & Validation & Test & Total\\
+\midrule
+EEG\_S01\_Exec & 58 & 12 & 13 & 83\\
+EEG\_S01\_Imag & 58 & 12 & 13 & 83\\
+EEG\_S02\_Exec & 56 & 12 & 13 & 81\\
+MEG\_Somato & 417 & 89 & 91 & 597\\
+\bottomrule
+\end{tabular}
+\end{table}
+These counts refer to the earlier four-group pilot and must not be treated as the manifest for the later five-group experiment. The exact manifest for any reproduced run should be taken from its saved split and results files.
+
+\subsection{Open-data expansion specified in notebook v4}
+The supplied v4 notebook specifies six intended groups, subject to successful download and parsing:
+\begin{itemize}
+\item \textbf{CHB-MIT EEG:} 18 bipolar EEG channels; seizure versus non-seizure windows.
+\item \textbf{Siena EEG:} 19 EEG channels; seizure versus non-seizure windows. This provides a second seizure source for a cross-dataset test with CHB-MIT.
+\item \textbf{EEGMMI:} 19 selected EEG channels; eyes-open versus eyes-closed runs.
+\item \textbf{AD-FTD EEG:} OpenNeuro ds004504; 19 channels; recording-level diagnosis labels for Alzheimer's disease/frontotemporal dementia versus healthy controls.
+\item \textbf{MEG-Faces:} OpenNeuro ds000117; Elekta 306-channel MEG reduced to a maximum of 64 channels; face versus scrambled-image stimulus categories.
+\item \textbf{MEG-hMT:} OpenNeuro ds003392; trial-locked MEG windows for coherent versus incoherent visual motion.
+\end{itemize}
+The notebook states that restricted TUH, full OMEGA, and Cam-CAN sources are optional and disabled by default. A dataset is included in an actual experiment only if its loader successfully downloads and parses it. Therefore, the six groups above describe the notebook's intended open-data configuration, not verified completed experimental participation.
+
+\subsection{Label heterogeneity}
+The groups do not share one common label definition. Seizure detection, eyes-open/closed classification, recording-level diagnosis, face-stimulus categorisation, and motion-stimulus categorisation are different prediction problems. A group-level aggregate is consequently a robustness summary across heterogeneous tasks, not a direct comparison of identical clinical endpoints. The MEG stimulus tasks are evoked-response tasks and should not be equated with clinical EEG tasks.
+
+\section{Preprocessing and Window Construction}
+The project uses MNE-Python for reading and preprocessing EEG/MEG data. The earlier pilot reports describe channel selection, sensor metadata extraction, EEG common-average reference where applicable, band-pass filtering from 0.5 to 45 Hz, appropriate 50/60 Hz notch filtering, resampling to 128 Hz, two-second windowing, and normalisation using training data.
+
+For a sampling frequency of 128 Hz, a two-second window contains
+\begin{equation}
+T = 2 \times 128 = 256
+\end{equation}
+samples per channel. The earlier pilot used 25\% overlap, corresponding to a stride of 192 samples and an overlap of 64 samples (0.5 seconds).
+
+The v4 notebook specifies a common input representation $X \in \mathbb{R}^{N\times C\times 256}$ for each group, where $N$ is the number of windows and $C$ is the group-specific channel count. It also constructs a label matrix with unavailable task labels represented by $-1$, a subject index for each window, and sensor metadata containing three-dimensional position and orientation plus sensor type.
+
+For EEG, the v4 notebook uses a standard 10--05 montage. Bipolar channels are assigned midpoint positions and electrode-to-electrode orientations; referential channels use electrode positions and radial directions. For MEG, sensor positions and coil orientations are read from the recording metadata. The notebook describes farthest-point sampling to limit the number of MEG channels, and per-group centring and unit-radius scaling of sensor positions.
+
+The v4 notebook describes a 0.5--45 Hz band-pass, resampling to 128 Hz, and robust scaling. It also describes conservative seizure labels: windows within 30 seconds of a seizure but not inside the seizure are marked unavailable rather than being labelled non-seizure. For trial-locked MEG, a two-second window begins 0.2 seconds before the stimulus onset. A trial is discarded if a trial of the other class starts within the window or within one second before it.
+
+\subsection{Partitioning and leakage considerations}
+The earlier pilot audit identified important limitations in its chronological within-recording partitioning. Participants could appear in training, validation, and test partitions, and overlapping windows near partition boundaries could share samples. The earlier pilot must therefore not be described as leave-one-subject-out or participant-independent generalisation. Earlier claims of participant-independent zero-shot generalisation were retracted in the project audit.
+
+The v4 notebook specifies a subject-level split for each group before downstream evaluation. This is a stronger design: all windows from one participant remain in a single partition, and the held-out test subjects are not used for adaptive mixture updates. For diagnosis labels that are assigned at recording/participant level, subject-level partitioning is essential. The actual split manifest must still be inspected after execution to confirm that the implementation followed the intended protocol.
+
+All data-dependent normalisation and transformations should be fitted on training data only. Filtering, window extraction, and partition boundaries should be audited to ensure that no samples or derived statistics leak across partitions.
+
+\section{Neuro-GRAPE Architecture}
+The reported shared representation pipeline is summarised as follows:
+\begin{enumerate}
+\item Raw EEG/MEG recordings and sensor metadata.
+\item Sensor-position, orientation, and sensor-type encoding.
+\item Temporal SEANet encoder.
+\item Cross-attention with latent dipole/source queries.
+\item Residual vector quantisation into discrete token sequences.
+\item Spatial-temporal Criss-Cross Transformer.
+\item Masked-token pretraining.
+\item Adaptive domain/task weighting and downstream evaluation.
+\end{enumerate}
+
+\subsection{Sensor encoder}
+Each sensor is represented using spatial coordinates, orientation, and sensor-type information, following the Sensor Encoder of BrainOmni~\cite{brainomni}, where the type indices are 0 (EEG), 1 (gradiometer), and 2 (magnetometer). The sensor encoder is intended to accommodate different EEG and MEG layouts. The earlier report describes RMSNorm in the sensor encoder. Sensor metadata are important because channel index alone does not have a consistent physical meaning across different acquisition systems.
+
+\subsection{Temporal SEANet encoder}
+A one-dimensional convolutional SEANet encoder~\cite{seanet} extracts temporal features from each sensor signal. The earlier pilot description reports temporal downsampling with stride 16 and a corresponding transposed-convolution decoder.
+
+\subsection{Latent-query cross-attention}
+Cross-attention maps sensor-level features into a shared latent representation using learned latent dipole/source queries. The earlier pilot configuration reports $C'=8$ latent queries. This provides a fixed-size latent axis even when the number of input sensors differs between groups. BrainOmni uses 16 latent source variables and reports that reconstruction improvement diminishes beyond that number~\cite{brainomni}; the smaller value used here is a capacity reduction that has not been ablated in this project.
+
+\subsection{Residual vector quantisation}
+The continuous latent representation is quantised using four residual vector-quantisation codebooks~\cite{soundstream} in the reported pilot configuration, matching BrainOmni's codebook depth. RVQ produces a sequence of discrete codes that forms the input vocabulary for the Transformer.
+
+\subsection{Criss-Cross Transformer}
+The Transformer models spatial and temporal dependencies among discrete neural tokens, using the Criss-Cross design of CBraMod~\cite{cbramod} as adopted in BrainOmni~\cite{brainomni}. The v4 notebook describes splitting attention between the source axis and the temporal axis, with rotary positional embeddings for temporal structure. Masked-token prediction uses 50\% masking, with 80\% of selected positions replaced by a mask token and 20\% replaced by random tokens. Cross-entropy is accumulated across the four RVQ levels.
+
+\subsection{Reported model complexity}
+The earlier pilot report gives 240,705 trainable parameters, approximately 26.35 million multiply-accumulate operations per forward step, and a model size of approximately 0.9182 MB. These figures belong to the earlier reported configuration and should be recalculated if the architecture or input dimensions change.
+
+\section{Adaptive Optimisation}
+\subsection{Fixed-mixture training}
+Let $K$ denote the number of source groups and let $\alpha_k$ be the sampling probability assigned to group $k$. Uniform sampling uses
+\begin{equation}
+\alpha_k = \frac{1}{K}, \qquad k=1,\ldots,K.
+\end{equation}
+The project also considers fixed EEG-heavy and MEG-heavy mixtures. In the later five-group experiment, the reported MEG-heavy vector was
+$[0.10,0.10,0.10,0.10,0.60]$, while the EEG-heavy vector was
+$[0.225,0.225,0.225,0.225,0.100]$. These are specific five-group settings and must not be transferred to a different group manifest.
+
+\subsection{DoReMi-style domain reweighting}
+The domain-level adaptive mechanism follows DoReMi~\cite{doremi} and the Group DRO optimiser~\cite{groupdro} in comparing a proxy model with a reference model. For group $k$, the reported excess loss is
+\begin{equation}
+\lambda_k(t)=\frac{1}{|\mathcal{D}_k|}
+\sum_{i\in\mathcal{D}_k}
+\max\left(0,\mathcal{L}_{\mathrm{proxy}}(x_i)
+-\mathcal{L}_{\mathrm{ref}}(x_i)\right).
+\end{equation}
+The group weights are updated using an exponentiated-gradient rule:
+\begin{equation}
+\widehat{\alpha}_k(t+1)
+=\alpha_k(t)\exp\left(\eta_\alpha\lambda_k(t)\right),
+\end{equation}
+followed by normalisation. Smoothing toward the uniform distribution is reported as
+\begin{equation}
+\alpha \leftarrow (1-c)\alpha+c\,u,
+\end{equation}
+where $u$ is the uniform probability vector and $c$ is the smoothing coefficient. The earlier audit reports $c=0.05$, which is a stronger pull towards uniform than the value $10^{-3}$ used in the original DoReMi experiments~\cite{doremi}. DoReMi also returns the weights averaged over the proxy training trajectory. The supplied materials do not state whether the project's DoReMi baseline returns trajectory-averaged weights or the final online weights, and this should be confirmed from the code.
+
+\subsection{GRAPE-style task prioritisation}
+Following GRAPE~\cite{grape}, the project maintains task weights alongside domain weights. Let $\ell_n(t)$ denote the loss for task $n$ at update $t$. A reported rate-of-improvement measure is
+\begin{equation}
+r_n(t)=\frac{\ell_n(0)-\ell_n(t)}{\ell_n(0)}.
+\end{equation}
+Task weights are updated in an exponentiated form:
+\begin{equation}
+z_n(t+1)\propto z_n(t)\exp\left(-\eta_z r_n(t)\right).
+\end{equation}
+The negative sign increases the relative weight of tasks whose improvement is smaller, subject to the exact implementation and normalisation. As written in the project materials, $r_n(t)$ measures cumulative improvement relative to the initial loss. GRAPE instead defines RoI as the one-step improvement normalised by the current loss, and its task-weight update is driven by a gradient-alignment term (Eqs.~(3)--(4) of~\cite{grape}). The project's form is therefore an adaptation, and its behaviour may differ from the original.
+
+The project describes gradient alignment between a target-task gradient $H_n$ and a source-domain gradient $G_k$. The inner-product version is
+\begin{equation}
+A_{nk}=\langle H_n,G_k\rangle,
+\end{equation}
+and the cosine-normalised variant is
+\begin{equation}
+A^{\mathrm{cos}}_{nk}
+=\frac{\langle H_n,G_k\rangle}
+{\|H_n\|_2\|G_k\|_2+\epsilon}.
+\end{equation}
+The cosine form is an implementation adaptation and is not identical to the unnormalised inner-product formulation.
+
+\subsection{Combined Neuro-GRAPE objective}
+Neuro-GRAPE combines domain excess-loss information with task/domain gradient alignment. The high-level reported objective is
+\begin{equation}
+\max_{\alpha\in\Delta_K}\min_{z\in\Delta_N}
+\left[
+\sum_{k=1}^{K}\alpha_k
+\left(\lambda_k+\eta_g\sum_{n=1}^{N}z_n A_{nk}\right)
+-h(\alpha)+h(z)
+\right],
+\label{eq:ng-objective}
+\end{equation}
+where $\Delta_K$ and $\Delta_N$ are probability simplices, $\lambda_k$ is domain excess loss, $A_{nk}$ is task/domain gradient alignment, and $h(\cdot)$ denotes regularisation terms. The exact signs, update directions, and min/max interpretation in \eqref{eq:ng-objective} must be checked against the executable implementation before the expression is presented as a formal optimisation objective. The expression alone does not establish convergence or a theoretical guarantee. The convergence statements in GRAPE~\cite{grape} assume smoothness and strong convexity and do not cover the added domain excess-loss term or the cosine normalisation used here.
+
+The later audit describes decoupled update frequencies ($T_{\mathrm{task}}=5$ and $T_{\mathrm{dom}}=10$), cosine-normalised gradient projection, and joint domain/task weighting. It also distinguishes cadence-level validation improvement from step-wise gradient-projection improvement. Any first-order Taylor connection between these quantities should be described as an approximation rather than an identity.
+
+\section{Downstream Tasks and Evaluation}
+The earlier project materials describe three downstream task families:
+\begin{itemize}
+\item \textbf{Task 0: activation/stimulation/event detection.} EEG labels distinguish rest from movement or imagery events using annotations. MEG labels use stimulation-related event information.
+\item \textbf{Task 1: motor-intent laterality/dipole asymmetry.} EEG labels use left-hand, rest, and right-hand event definitions. The MEG version uses an engineered dipole spatial-power asymmetry label.
+\item \textbf{Task 2: spectral slowing/burst proxy.} This uses engineered signal-derived labels, including a theta/beta-ratio construction for EEG.
+\end{itemize}
+
+The MEG Task 1 label is heuristic and is not equivalent to experimentally annotated left/right motor-intent ground truth. Task 2 is an engineered proxy, not a clinical or cognitive ground-truth endpoint.
+
+\subsection{Task 2 circularity}
+In the earlier classical baseline, features included log variance and log theta-, alpha-, and beta-band power. The EEG Task 2 label was generated by thresholding a channel-averaged theta/beta ratio at its median:
+\begin{equation}
+y_2=\mathbb{I}\left[\frac{P_\theta}{P_\beta}>\tau\right].
+\end{equation}
+Because
+\begin{equation}
+\log\left(\frac{P_\theta}{P_\beta}\right)
+=\log P_\theta-\log P_\beta,
+\end{equation}
+the classical model was supplied with the spectral quantities used to construct the label. This is a shortcut/circularity problem. Task 2 and the all-task classical result must therefore be kept out of headline claims about genuine downstream classification or clinical performance.
+
+\subsection{Evaluation metrics}
+The v4 notebook specifies balanced accuracy and AUROC for each group/task pair. Balanced accuracy is appropriate when class counts are imbalanced and has chance level 0.5 for binary classification. Group-level balanced accuracy is computed as the mean over the tasks supplied by that group; worst-group balanced accuracy is the minimum across groups:
+\begin{equation}
+\mathrm{BACC}_{\mathrm{worst}}=\min_{k\in\{1,\ldots,K\}}
+\mathrm{BACC}_k.
+\end{equation}
+The v4 design also includes cross-dataset transfer where a task has at least two independent source groups, and a dataset-identity probe to quantify how strongly representations encode acquisition identity. Transfer results are to be reported separately from within-group evaluation.
+
+\section{Experimental Design}
+The later Stage 3 pilot report describes nine pretraining configurations evaluated across seeds 42, 101, and 2024:
+\begin{enumerate}
+\item Uniform baseline;
+\item EEG-heavy;
+\item MEG-heavy;
+\item DoReMi only;
+\item GRAPE Cosine;
+\item GRAPE Inner Product;
+\item Neuro-GRAPE Standard;
+\item Neuro-GRAPE Fixed $z$;
+\item Neuro-GRAPE Balanced Frequency.
+\end{enumerate}
+This corresponds to 27 reported runs (nine configurations and three seeds). A Bandpower + Ridge classifier was also evaluated as a task-specific classical baseline; it is separate from the nine neural pretraining configurations.
+
+The v4 notebook specifies a different expanded experiment plan. For each seed, it performs subject-level splitting, tokenizer training, token extraction, reference/uniform training, adaptive proxy runs, final retraining under each mixture, and evaluation. It proposes checkpointing completed seeds and an $\alpha$-sweep control that varies the hardest group's weight. The notebook describes multi-seed mean and standard deviation, paired per-seed comparisons, confidence intervals, and an average-performance non-inferiority check. The supplied v4 notebook contains no saved execution outputs; separate screenshots supplied with this report show a five-seed open-data run, but its full saved result files and exact group manifest were not supplied.
+
+\section{Reported Pilot Results}
+\subsection{Stage 3 aggregate results}
+The later pilot report gives the following mean balanced accuracies across seeds 42, 101, and 2024.
+
+\begin{table*}[!t]
+\caption{Reported Stage 3 pilot results. Values are mean BACC across three seeds.}
+\label{tab:pilot-results}
+\centering
+\begin{tabular}{lrr}
+\toprule
+Method & Average BACC (\%) & Worst-group BACC (\%)\\
+\midrule
+Bandpower + Ridge (classical) & 67.37 & 56.27\\
+Uniform & 53.74 & 46.57\\
+EEG-heavy & 51.98 & 44.17\\
+MEG-heavy & 51.57 & 38.37\\
+DoReMi & 53.34 & 37.87\\
+GRAPE Cosine & 51.67 & 47.51\\
+GRAPE Inner Product & 56.53 & 46.20\\
+Neuro-GRAPE Standard & 51.26 & 43.53\\
+Neuro-GRAPE Fixed $z$ & 50.69 & 42.23\\
+Neuro-GRAPE Balanced Frequency & 55.39 & 46.52\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+The classical baseline's reported all-task result includes Task 2, which has the circularity described above. The corrected combined macro-average for Tasks 0 and 1 was reported as 64.24\%, but Task 1 includes a heuristic MEG label. It should not be presented as entirely ground-truth clinical evaluation.
+
+Among the neural pretraining methods, GRAPE Cosine had the highest reported worst-group BACC (47.51\%), while GRAPE Inner Product had the highest reported average BACC (56.53\%). Balanced Neuro-GRAPE reached 55.39\% average BACC and 46.52\% worst-group BACC. Its reported worst-group score was 8.65 percentage points above DoReMi (46.52\% versus 37.87\%). Its average BACC was 1.65 percentage points above Uniform, but this difference was not statistically significant in the reported paired test.
+
+\subsection{Domain-weight behaviour}
+The reported DoReMi weights allocated more than 52\% of sampling probability to the MEG\_Somato group in all three seeds:
+\begin{itemize}
+\item Seed 42: $[0.0425,0.0801,0.1939,0.1579,0.5257]$.
+\item Seed 101: $[0.1306,0.1186,0.1395,0.0921,0.5192]$.
+\item Seed 2024: $[0.1609,0.0508,0.0734,0.1819,0.5330]$.
+\end{itemize}
+The pilot report associates this concentration with relatively low sampling probabilities for some EEG groups and poor worst-group EEG performance. These are reported observations from the pilot configuration and should not be assumed to describe the later v4 dataset mix.
+
+\subsection{Statistical analysis}
+The pilot report uses paired Student's $t$-tests across three seeds ($n=3$, two degrees of freedom). Reported comparisons include:
+\begin{itemize}
+\item Balanced Neuro-GRAPE versus Uniform, average BACC: mean paired difference $+1.65$ percentage points, $t=1.884$, $p=0.2003$; not statistically significant.
+\item Balanced Neuro-GRAPE versus DoReMi, worst-group BACC: mean paired difference $+8.65$ points, $t=5.905$, $p=0.0275$.
+\item GRAPE Cosine versus DoReMi, worst-group BACC: mean paired difference $+9.64$ points, $t=6.070$, $p=0.0261$.
+\item GRAPE Inner Product versus Uniform, average BACC: mean paired difference $+2.79$ points, $t=0.973$, $p=0.4331$; not statistically significant.
+\end{itemize}
+The two p-values near 0.027 are unadjusted. If the four comparisons are treated as one family, neither survives the first Holm--Bonferroni threshold of 0.0125. They should therefore be described as exploratory, nominally significant unadjusted results, not statistically significant findings after family-wise correction. Three seeds also provide very limited statistical power.
+
+\subsection{Open-data experiment results visible in the supplied screenshots}
+The supplied screenshots show a later open-data run with five seeds (0--4) and seven methods: Uniform, Proportional, EEG-heavy, MEG-heavy, DoReMi, GRAPE, and Neuro-GRAPE. These results are distinct from the earlier Stage 3 pilot results above. The uploaded v4 notebook has no saved execution outputs; the values below were transcribed from screenshots and should be verified against the exported CSV/JSON results before final submission.
+
+\begin{table}[!t]
+\caption{Open-data run: aggregate downstream balanced accuracy (mean $\pm$ standard deviation over five seeds).}
+\label{tab:open-results}
+\centering
+\begin{tabular}{lrr}
+\toprule
+Method & Average BACC & Worst-group BACC \\
+\midrule
+Uniform & $0.563\pm0.031$ & $0.498\pm0.023$ \\
+Proportional & $0.559\pm0.037$ & $0.502\pm0.026$ \\
+EEG-heavy & $0.565\pm0.030$ & $0.497\pm0.036$ \\
+MEG-heavy & $0.558\pm0.023$ & $0.501\pm0.026$ \\
+DoReMi & $0.561\pm0.040$ & $0.490\pm0.039$ \\
+GRAPE & $0.557\pm0.040$ & $0.484\pm0.038$ \\
+Neuro-GRAPE & $0.557\pm0.039$ & $0.477\pm0.053$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In this run, Neuro-GRAPE did not achieve the highest average or worst-group balanced accuracy. EEG-heavy had the highest average BACC (0.565), while Proportional had the highest worst-group BACC (0.502). Neuro-GRAPE's average BACC (0.557) was 0.006 below Uniform, and its worst-group BACC (0.477) was 0.021 below Uniform. These descriptive differences do not establish that the methods are statistically different; paired comparisons across seeds are reported separately.
+\begin{figure*}[!t]
+    \centering
+    \includegraphics[width=0.99\textwidth]{CyberPunks/Research paper/figures/fig1.png}
+    \caption{Aggregate downstream balanced accuracy for the five-seed open-data run. Error bars show standard deviation across seeds. The dashed line indicates chance-level balanced accuracy (0.50).}
+    \label{fig:open-aggregate-bacc}
+\end{figure*}
+
+\begin{table*}[!t]
+\caption{Open-data run: per-group downstream balanced accuracy (mean $\pm$ standard deviation over five seeds).}
+\label{tab:open-group-bacc}
+\centering
+\scriptsize
+\resizebox{\textwidth}{!}{\begin{tabular}{lrrrrr}
+\toprule
+Method & CHB-MIT & Siena & EEGMMI & AD-FTD & MEG-hMT \\
+\midrule
+Uniform & $0.567\pm0.070$ & $0.583\pm0.045$ & $0.607\pm0.058$ & $0.556\pm0.013$ & $0.501\pm0.017$ \\
+Proportional & $0.563\pm0.053$ & $0.578\pm0.054$ & $0.598\pm0.064$ & $0.555\pm0.014$ & $0.503\pm0.026$ \\
+EEG-heavy & $0.577\pm0.072$ & $0.582\pm0.042$ & $0.612\pm0.060$ & $0.549\pm0.010$ & $0.503\pm0.040$ \\
+MEG-heavy & $0.553\pm0.048$ & $0.563\pm0.029$ & $0.638\pm0.046$ & $0.534\pm0.021$ & $0.501\pm0.027$ \\
+DoReMi & $0.573\pm0.074$ & $0.575\pm0.050$ & $0.607\pm0.059$ & $0.559\pm0.031$ & $0.490\pm0.039$ \\
+GRAPE & $0.576\pm0.073$ & $0.577\pm0.045$ & $0.602\pm0.057$ & $0.548\pm0.031$ & $0.484\pm0.038$ \\
+Neuro-GRAPE & $0.568\pm0.068$ & $0.584\pm0.042$ & $0.605\pm0.057$ & $0.554\pm0.026$ & $0.477\pm0.053$ \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+The MEG-hMT group is close to chance (0.5) for all methods. The higher EEGMMI score under MEG-heavy sampling (0.638) is a per-group result and should not be interpreted as evidence that MEG-heavy weighting improves EEG/MEG transfer overall. The per-group scores also show that the aggregate ranking hides task/group-specific differences.
+\begin{figure*}[!t]
+    \centering
+    \includegraphics[width=0.99\textwidth]{CyberPunks/Research paper/figures/fig2.png}
+    \caption{Per-group downstream balanced accuracy (mean over five seeds). The heatmap visualises group-specific differences across methods; standard deviations are provided in Table~\ref{tab:open-group-bacc}.}
+    \label{fig:open-per-group-bacc}
+\end{figure*}
+
+The screenshots further report cross-dataset seizure transfer between CHB-MIT and Siena. Balanced accuracy is close to chance in both directions: CHB-MIT $\rightarrow$ Siena ranges from 0.510 (GRAPE) to 0.541 (MEG-heavy), and Siena $\rightarrow$ CHB-MIT ranges from 0.504 (Proportional) to 0.519 (Uniform/MEG-heavy). Neuro-GRAPE scores 0.522 and 0.506, respectively. These results do not demonstrate strong cross-dataset transfer.
+\begin{figure*}[!t]
+    \centering
+    \includegraphics[width=0.99\textwidth]{CyberPunks/Research paper/figures/fig3.png}
+    \caption{Cross-dataset seizure-transfer balanced accuracy for CHB-MIT and Siena. Scores are close to chance in both directions.}
+    \label{fig:cross-dataset-transfer}
+\end{figure*}
+
+The dataset-identity probe accuracy is reported as 0.77--0.79 against a chance level of 0.20. This indicates that the learned windows remain strongly identifiable by dataset. Within-group downstream scores may be valid for their individual task splits, but the representations should not be described as dataset-invariant.
+
+The paired-statistics screenshot reports no clear balanced-accuracy improvement for Neuro-GRAPE over the comparison methods: confidence intervals for the paired average- and worst-group BACC differences include zero. The screenshot does report lower average pretraining loss for Neuro-GRAPE than Uniform (paired difference $+0.0343$, 95\% CI $[+0.0139,+0.0547]$, $p=0.010$) and Proportional ($+0.0370$, CI $[+0.0124,+0.0617]$, $p=0.014$), EEG-heavy ($+0.0591$, CI $[+0.0241,+0.0942]$, $p=0.009$), and MEG-heavy ($+0.8411$, CI $[+0.6772,+1.0051]$, $p<0.001$), using the screenshot's positive-is-Neuro-GRAPE-better convention. This is a pretraining-loss result, not a downstream accuracy improvement. The loss comparison against MEG-heavy is especially affected by the very different loss scale/behaviour and should be interpreted cautiously. The comparison with DoReMi and GRAPE does not show a clear average-loss difference in the displayed table.
+
+The screenshot's hypothesis summary says worst-group accuracy was not improved against Uniform, Proportional, EEG-heavy, DoReMi, or GRAPE; average-accuracy non-inferiority was reported as false against Uniform, Proportional, EEG-heavy, and MEG-heavy, and true against DoReMi and GRAPE. These are the notebook's stated statistical checks, not evidence of a general Neuro-GRAPE advantage.
+
+\paragraph{Important reproducibility limitation.} The screenshots appear to show five evaluated groups in the downstream tables, while the notebook describes six intended groups and its logs show tokenizer diagnostics for MEG-Faces as well as MEG-hMT. The exact final group manifest, task support, exclusions, split counts, and cached data used for the screenshots must be recovered from the run's saved JSON/CSV before the report can claim a definitive dataset manifest. The screenshots alone are insufficient to resolve this discrepancy.
+
+\section{Computational Profile}
+The earlier pilot report gives a total pipeline runtime of 481.3192 seconds (approximately 8.02 minutes). The reported largest component was Transformer pretraining at 196.2110 seconds (40.77\%). Other reported components included dataset loading and preprocessing (58.3889 seconds), temporal SEANet encoding (56.1395 seconds), cross-attention (55.9166 seconds), RVQ quantisation (31.9884 seconds), and sensor encoding (16.1153 seconds). These are configuration- and environment-specific reported measurements, not guaranteed runtimes for the v4 notebook.
+
+The reported hardware was an Intel Core CPU with 16 logical cores, 15.65 GB RAM, and Windows 11. GPU use was not established in the pilot report. The v4 notebook recommends a T4 GPU runtime for its expanded experiment, but this is an execution recommendation rather than evidence that the v4 experiment has been run on that hardware.
+
+\section{Discussion}
+\subsection{Pilot findings in light of DoReMi and GRAPE}
+Both source papers report gains over uniform sampling at language-model scale: DoReMi reports +6.5 points average one-shot accuracy at 8B parameters~\cite{doremi}, and GRAPE reports 44.16\% against 40.89\% average accuracy for 125M models~\cite{grape}. The pilot does not show a comparable advantage over Uniform (53.74\% average, 46.57\% worst-group BACC). The best neural worst-group score, GRAPE Cosine, was 47.51\%, a difference of 0.94 points. The best neural average, GRAPE Inner Product, was 56.53\%, a difference of 2.79 points with $p=0.4331$. The pilot also differs from both source studies in model size (a 240,705-parameter model trained in minutes), in the number and definition of groups (a handful of participant-level or recording-level groups), and in the evaluation (three seeds, chronological splits, and heterogeneous labels). The result neither reproduces nor contradicts the source papers, and the pilot cannot attribute the absence of a clear advantage to scale, to group definition, or to the project's adaptations.
+
+The DoReMi weights concentrated more than 52\% of sampling probability on MEG\_Somato in all three seeds. This pattern is not by itself evidence of a malfunction. The DoReMi paper reports a similarly concentrated solution on The Pile (about 61\% on Pile-CC against 11\% under the default weights), and it observes that different proxy sizes lead to different dominant domains and that the weights depend on the compute budget~\cite{doremi}. What differs here is the consequence of the concentration. With only five groups, and EEG groups of a few dozen training windows each in the earlier pilot, a heavy skew leaves the EEG groups with little sampling probability. DoReMi achieved the lowest neural worst-group score in the pilot (37.87\%). DoReMi's claim that downweighting some domains does not hurt any domain concerns perplexity, and the pilot report measures downstream balanced accuracy, so the two are not directly comparable. A plausible reading is that the excess-loss signal favoured the group with the largest proxy--reference gap even though that gap may reflect representation difficulty. The tokenizer diagnostics and $\alpha$-sweep specified in the v4 notebook are designed to test this reading.
+
+The GRAPE-derived variants differed substantially from one another. GRAPE Cosine gave the best worst-group score and GRAPE Inner Product the best average. Balanced-frequency Neuro-GRAPE outperformed the standard variant on both measures (55.39\% against 51.26\% average, and 46.52\% against 43.53\% worst-group). This is consistent with the GRAPE authors' statement that results depend on the regularisation coefficients and update frequencies~\cite{grape}. With three seeds, however, the contributions of the alignment form, the update cadence, and chance cannot be separated. GRAPE's principle of prioritising slowly improving tasks also presumes that the lagging tasks are learnable. In the pilot, MEG Task~1 is a heuristic label and Task~2 is an engineered proxy. A task that improves slowly because its label is noisy or unlearnable could attract weight without benefit. This is a hypothesis, which could be tested by repeating the comparison with the heuristic and proxy tasks excluded from the task set.
+
+\subsection{Relation to BrainOmni and the open-data design}
+BrainOmni was pretrained on 2,653 hours of EEG and MEG, with model sizes of 8.4M and 33M parameters~\cite{brainomni}. The pilot used minutes of recordings and a model with 240,705 trainable parameters. The pilot therefore cannot be used to judge the architecture. BrainOmni's ablations on the sensor embedding, latent source estimation, and loss terms support the design at scale and do not establish that the reduced configuration used here benefits equally. The tokenizer ablation is nevertheless informative: BrainOmni reports that without the frequency and correlation losses the decoder collapsed to near-constant output~\cite{brainomni}. Reconstruction quality should therefore be checked explicitly for every group, which the proposed tokenizer diagnostics (reconstruction correlation and codebook usage) are intended to do.
+
+BrainOmni reports that joint EEG--MEG pretraining outperformed single-modality pretraining, with a 12\% relative balanced-accuracy improvement for MEG on ASD74~\cite{brainomni}. The pilot's fixed EEG-heavy and MEG-heavy mixtures do not test this claim. BrainOmni compares models pretrained on EEG only, MEG only, and both, followed by downstream fine-tuning, whereas the pilot varies mixture proportions in a very small joint training set. Both modality-heavy mixtures had lower average BACC than Uniform (51.98\% and 51.57\% against 53.74\%), which is directionally consistent with favouring one modality being unhelpful, but no test supports that conclusion.
+
+The protocols also differ. BrainOmni uses strict cross-subject five-fold evaluation with balanced accuracy, two seeds, and ten runs per configuration~\cite{brainomni}. The v4 design adopts balanced accuracy and subject-level splits and adds five seeds with paired statistics. The pilot's chronological within-recording split is weaker than BrainOmni's protocol. BrainOmni also filters from 0.1 to 96~Hz at 256~Hz, interpolates bad channels, and applies an average reference per sensor type. The project band-limits to 0.5--45~Hz at 128~Hz, which may discard higher-frequency content, and the effect of this choice has not been evaluated. The proposed frozen-versus-fine-tuned encoder diagnostic parallels BrainOmni's frozen-backbone analysis, and the proposed CHB-MIT/Siena transfer test parallels its unseen-device evaluation on open data.
+
+\subsection{Implications for the v4 experiments}
+The reviewed papers suggest the following priorities for the open-data experiments:
+\begin{itemize}
+\item \textbf{Group definition.} Both DoReMi and GRAPE note that coarse, provenance-based domains limit the benefit of reweighting~\cite{doremi,grape}. The v4 groups are defined by dataset, with four EEG groups and two MEG groups, so imbalance across modalities and across sample sizes should be reported with the results.
+\item \textbf{Weight trajectories.} Because DoReMi weights depend on the proxy and on the compute budget~\cite{doremi}, learned weights should be reported per seed together with their trajectories, and conclusions should not rest on a single proxy configuration.
+\item \textbf{Hyperparameter sensitivity.} GRAPE's regularisation coefficients and update frequencies were not exhaustively tuned by its authors~\cite{grape}. A small sweep over the update cadence and the alignment form (cosine versus inner product) would show how much of the variation in the pilot is attributable to these choices.
+\item \textbf{Weighting versus representation.} The $\alpha$-sweep and tokenizer ablation in the v4 notebook should be reported before any worst-group gap is attributed to the weighting method.
+\end{itemize}
+
+\section{Limitations and Threats to Validity}
+\subsection{Small pilot cohort and split design}
+The original pilot included two EEG participants and one MEG participant. This is insufficient for population-level generalisation claims. The earlier chronological split also allowed participants to appear in multiple partitions and could permit overlap across split boundaries. The pilot must not be described as participant-independent evaluation. The v4 subject-level split is a methodological improvement in the notebook design, but its realised manifests must be checked after execution.
+
+\subsection{Heterogeneous modalities and tasks}
+EEG and MEG differ in sensor geometry, units, noise characteristics, and acquisition systems. The tasks also differ: motor execution/imagery, somatosensory stimulation, seizure detection, diagnosis, and stimulus-evoked responses are not interchangeable. A shared training pipeline does not itself demonstrate paired EEG--MEG fusion or cross-modal alignment.
+
+\subsection{Proxy and heuristic labels}
+The MEG dipole-asymmetry label in the earlier pilot is heuristic. Task 2 is derived from signal features and should be treated as a proxy diagnostic. The v4 notebook's stimulus-based MEG tasks are evoked-response classification tasks, not clinical tasks. These distinctions must remain explicit in result tables and conclusions.
+
+\subsection{Baseline circularity}
+The Bandpower + Ridge baseline uses spectral inputs related directly to the theta/beta ratio used to generate Task 2 labels. Its all-task aggregate is therefore not a fair headline comparison. Task 2 should be reported separately or excluded from genuine-task headline metrics.
+
+\subsection{Limited statistical power and multiple comparisons}
+Three seeds are inadequate for strong statistical conclusions. The reported unadjusted p-values do not survive the stated Holm--Bonferroni correction across four comparisons. Seed variability is not equivalent to population-level uncertainty.
+
+\subsection{Representation limitations}
+A difficult group may be poorly represented by the tokenizer rather than underweighted by the sampling strategy. The v4 notebook proposes reconstruction quality, codebook usage, token-entropy floors, fixed-effects analysis, an $\alpha$-sweep, and tokenizer ablations to distinguish representation limitations from weighting effects. These diagnostics should be reported before attributing worst-group failure to the optimisation method.
+
+\subsection{No direct benchmark reimplementation}
+BrainOmni~\cite{brainomni}, EEGPT, LaBraM~\cite{labram}, BENDR~\cite{bendr}, and EEGNet were discussed as literature references in the project materials, but were not directly reimplemented and evaluated on the same data splits. The current work therefore does not establish empirical superiority over those models. Likewise, the gains reported for DoReMi~\cite{doremi} and GRAPE~\cite{grape} are language-model results, and they are not expected to carry over automatically to EEG and MEG data at the scale used here.
+
+\section{Conclusion and Future Work}
+Neuro-GRAPE is a research prototype for adaptive domain- and task-weighted representation learning across heterogeneous EEG and MEG data. Its pipeline combines sensor-aware neural tokenisation, masked-token Transformer pretraining, domain-level excess-loss reweighting, and task-level gradient-alignment mechanisms. The earlier pilot and the later open-data run must be treated as separate experiments. The earlier pilot provides preliminary evidence that weighting choices changed the balance between average and worst-group performance; the screenshot-based open-data run does not show a downstream balanced-accuracy advantage for Neuro-GRAPE. In the reported three-seed comparison, GRAPE Cosine attained the highest worst-group score among neural methods, while GRAPE Inner Product attained the highest average score. Balanced Neuro-GRAPE improved the reported worst-group score over DoReMi, although the evidence is exploratory and subject to multiple-comparison and cohort limitations. These observations should be read against the source papers: BrainOmni~\cite{brainomni}, DoReMi~\cite{doremi}, and GRAPE~\cite{grape} each report gains at a far larger scale, and the pilot neither reproduces nor contradicts them.
+
+The most important next steps are:
+\begin{enumerate}
+\item Execute the v4 open-data pipeline and preserve the Stage-0 dataset manifest, subject counts, window counts, and skip reasons.
+\item Verify participant-disjoint splits and all preprocessing boundaries from saved manifests and code.
+\item Report per-group and per-task balanced accuracy and AUROC alongside aggregate scores.
+\item Keep proxy, heuristic, evoked-response, and clinical labels clearly distinguished.
+\item Increase the number of seeds and participants, and apply multiple-comparison correction.
+\item Complete cross-dataset transfer evaluation for the CHB-MIT and Siena seizure groups.
+\item Use tokenizer diagnostics and controlled $\alpha$-sweeps to determine whether worst-group gaps are representation-limited or weighting-limited.
+\item Validate the mathematical objective and update rules against the executable implementation before making theoretical claims.
+\end{enumerate}
+
+The current results support further investigation of adaptive weighting as a robustness mechanism; they do not establish clinical validity, population-level generalisation, or a convergence guarantee.
+
+\begin{thebibliography}{99}
+\normalsize
+\bibitem{goldberger2000}
+A. L. Goldberger \emph{et al.}, ``PhysioBank, PhysioToolkit, and PhysioNet: Components of a new research resource for complex physiologic signals,'' \emph{Circulation}, vol. 101, no. 23, pp. e215--e220, 2000. [Online]. Available: \url{https://physionet.org/}
+
+\bibitem{chbmit}
+PhysioNet, ``CHB-MIT Scalp EEG Database.'' [Online]. Available: \url{https://physionet.org/content/chbmit/}
+
+\bibitem{siena}
+PhysioNet, ``Siena Scalp EEG Database.'' [Online]. Available: \url{https://physionet.org/content/siena-scalp-eeg/}
+
+\bibitem{eegbci}
+PhysioNet, ``EEG Motor Movement/Imagery Dataset.'' [Online]. Available: \url{https://physionet.org/content/eegmmidb/}
+
+\bibitem{adftd}
+M. Miltiadous \emph{et al.}, ``A dataset of EEG recordings from: Alzheimer's disease, Frontotemporal dementia and Healthy subjects,'' OpenNeuro, accession ds004504. [Online]. Available: \url{https://openneuro.org/datasets/ds004504}
+
+\bibitem{wakeman}
+D. G. Wakeman and R. N. Henson, ``A multi-subject, multi-modal human neuroimaging dataset,'' \emph{Scientific Data}, vol. 2, 150001, 2015. [Online]. Available: \url{https://openneuro.org/datasets/ds000117}
+
+\bibitem{hmt}
+OpenNeuro, ``Visual motion / hMT+ localizer dataset,'' accession ds003392. [Online]. Available: \url{https://openneuro.org/datasets/ds003392}
+
+\bibitem{mne}
+A. Gramfort \emph{et al.}, ``MEG and EEG data analysis with MNE-Python,'' \emph{Frontiers in Neuroscience}, vol. 7, 2013.
+
+\bibitem{brainomni}
+Q. Xiao, Z. Cui, C. Zhang, S. Chen, W. Wu, A. Thwaites, A. Woolgar, B. Zhou, and C. Zhang, ``BrainOmni: A brain foundation model for unified EEG and MEG signals,'' in \emph{Proc. 39th Conference on Neural Information Processing Systems (NeurIPS)}, 2025. [Online]. Available: \url{https://github.com/OpenTSLab/BrainOmni}
+
+\bibitem{doremi}
+S. M. Xie, H. Pham, X. Dong, N. Du, H. Liu, Y. Lu, P. Liang, Q. V. Le, T. Ma, and A. W. Yu, ``DoReMi: Optimizing data mixtures speeds up language model pretraining,'' in \emph{Proc. 37th Conference on Neural Information Processing Systems (NeurIPS)}, 2023, arXiv:2305.10429.
+
+\bibitem{grape}
+S. Fan, M. I. Glarou, and M. Jaggi, ``GRAPE: Optimize data mixture for group robust multi-target adaptive pretraining,'' in \emph{Proc. 39th Conference on Neural Information Processing Systems (NeurIPS)}, 2025.
+
+\bibitem{groupdro}
+S. Sagawa, P. W. Koh, T. B. Hashimoto, and P. Liang, ``Distributionally robust neural networks for group shifts: On the importance of regularization for worst-case generalization,'' in \emph{Proc. International Conference on Learning Representations (ICLR)}, 2020.
+
+\bibitem{oren}
+Y. Oren, S. Sagawa, T. Hashimoto, and P. Liang, ``Distributionally robust language modeling,'' in \emph{Proc. Conference on Empirical Methods in Natural Language Processing (EMNLP)}, 2019.
+
+\bibitem{doge}
+S. Fan, M. Pagliardini, and M. Jaggi, ``DoGE: Domain reweighting with generalization estimation,'' arXiv:2310.15393, 2024.
+
+\bibitem{labram}
+W. Jiang, L. Zhao, and B.-L. Lu, ``Large brain model for learning generic representations with tremendous EEG data in BCI,'' in \emph{Proc. International Conference on Learning Representations (ICLR)}, 2024.
+
+\bibitem{cbramod}
+J. Wang \emph{et al.}, ``CBraMod: A criss-cross brain foundation model for EEG decoding,'' in \emph{Proc. International Conference on Learning Representations (ICLR)}, 2025.
+
+\bibitem{biot}
+C. Yang, M. B. Westover, and J. Sun, ``BIOT: Biosignal transformer for cross-data learning in the wild,'' in \emph{Proc. Advances in Neural Information Processing Systems (NeurIPS)}, 2023.
+
+\bibitem{bendr}
+D. Kostas, S. Aroca-Ouellette, and F. Rudzicz, ``BENDR: Using transformers and a contrastive self-supervised learning task to learn from massive amounts of EEG data,'' \emph{Frontiers in Human Neuroscience}, vol. 15, art. 653659, 2021.
+
+\bibitem{seanet}
+M. Tagliasacchi, Y. Li, K. Misiunas, and D. Roblek, ``SEANet: A multi-modal speech enhancement network,'' in \emph{Proc. Interspeech}, 2020.
+
+\bibitem{soundstream}
+N. Zeghidour, A. Luebs, A. Omran, J. Skoglund, and M. Tagliasacchi, ``SoundStream: An end-to-end neural audio codec,'' \emph{IEEE/ACM Trans. Audio, Speech, and Language Processing}, vol. 30, pp. 495--507, 2022.
+
+\bibitem{hamalainen}
+M. S. H{\"a}m{\"a}l{\"a}inen and R. J. Ilmoniemi, ``Interpreting magnetic fields of the brain: Minimum norm estimates,'' \emph{Medical \& Biological Engineering \& Computing}, vol. 32, pp. 35--42, 1994.
+
+\end{thebibliography}
+
+\end{document}
