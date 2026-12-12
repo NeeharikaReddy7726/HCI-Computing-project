@@ -10,6 +10,25 @@ Neuro-GRAPE explores adaptive domain-level and task-level weighting to improve w
 
 The project combines ideas from BrainOmni, DoReMi, and GRAPE within a common EEG/MEG representation-learning pipeline.
 
+## Team Members
+
+This research project was collaboratively developed by:
+
+| S. No. | Name |
+|---|---|
+| 1 | Drisha Chauhan |
+| 2 | Nihali Khaire |
+| 3 | Neeharika Tera |
+| 4 | Meghna Pawle |
+| 5 | Jidnyasa Bhosale |
+
+### Faculty Mentor
+
+**Dr. Sudhakar Mishra**  
+Department of Artificial Intelligence
+
+The project was carried out under the guidance and supervision of Dr. Sudhakar Mishra.
+
 ## Research Objectives
 
 - Develop a shared representation-learning pipeline for heterogeneous EEG and MEG recordings.
